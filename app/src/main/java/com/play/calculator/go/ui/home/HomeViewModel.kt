@@ -5,8 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.play.calculator.go.domain.model.CalculatorUiState
 import com.play.calculator.go.domain.usecase.EvaluateExpressionUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -20,12 +23,42 @@ class HomeViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(CalculatorUiState())
     val uiState: StateFlow<CalculatorUiState> = _uiState.asStateFlow()
 
+    private val _uiEvent = MutableSharedFlow<UiEvent>()
+    val uiEvent: SharedFlow<UiEvent> = _uiEvent.asSharedFlow()
+
+    private var lastStreakButton: String? = null
+    private var streakCount = 0
+
+    private fun handleStreak(buttonName: String, toastMessage: String) {
+        if (lastStreakButton == buttonName) {
+            streakCount++
+        } else {
+            lastStreakButton = buttonName
+            streakCount = 1
+        }
+
+        if (streakCount == 3) {
+            viewModelScope.launch {
+                _uiEvent.emit(UiEvent.ShowToast(toastMessage))
+            }
+            streakCount = 0
+            lastStreakButton = null
+        }
+    }
+
+    private fun resetStreak() {
+        lastStreakButton = null
+        streakCount = 0
+    }
+
     fun onAction(action: CalculatorAction) {
         when (action) {
             is CalculatorAction.Clear -> {
+                resetStreak()
                 _uiState.update { CalculatorUiState(expression = "0", result = "", isResultDisplayed = false) }
             }
             is CalculatorAction.Delete -> {
+                resetStreak()
                 _uiState.update { state ->
                     if (state.isResultDisplayed) {
                         CalculatorUiState(expression = "0", result = "", isResultDisplayed = false)
@@ -40,6 +73,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
             is CalculatorAction.Number -> {
+                resetStreak()
                 _uiState.update { state ->
                     if (state.isResultDisplayed) {
                         CalculatorUiState(expression = action.number, result = "", isResultDisplayed = false)
@@ -51,6 +85,14 @@ class HomeViewModel @Inject constructor(
                 }
             }
             is CalculatorAction.Operator -> {
+                if (action.operator == "÷") {
+                    handleStreak("÷", "Divide streak")
+                } else if (action.operator == "×") {
+                    handleStreak("×", "Multiply streak")
+                } else {
+                    resetStreak()
+                }
+
                 _uiState.update { state ->
                     val baseExpr = if (state.isResultDisplayed && state.result.isNotEmpty() && state.result != "Error") {
                         state.result
@@ -67,6 +109,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
             is CalculatorAction.Decimal -> {
+                resetStreak()
                 _uiState.update { state ->
                     if (state.isResultDisplayed) {
                         CalculatorUiState(expression = "0.", result = "", isResultDisplayed = false)
@@ -82,6 +125,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
             is CalculatorAction.Parenthesis -> {
+                resetStreak()
                 _uiState.update { state ->
                     if (state.isResultDisplayed) {
                         CalculatorUiState(expression = action.parenthesis, result = "", isResultDisplayed = false)
@@ -93,6 +137,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
             is CalculatorAction.ToggleSign -> {
+                resetStreak()
                 _uiState.update { state ->
                     val expr = if (state.isResultDisplayed && state.result.isNotEmpty()) state.result else state.expression
                     if (expr == "0" || expr == "Error") return@update state
@@ -105,6 +150,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
             is CalculatorAction.Percentage -> {
+                resetStreak()
                 _uiState.update { state ->
                     val expr = if (state.isResultDisplayed && state.result.isNotEmpty()) state.result else state.expression
                     if (expr == "Error") return@update state
@@ -112,6 +158,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
             is CalculatorAction.Calculate -> {
+                handleStreak("=", "Equal streak")
                 viewModelScope.launch {
                     val currentExpr = _uiState.value.expression
                     val computedResult = evaluateExpressionUseCase(currentExpr)
